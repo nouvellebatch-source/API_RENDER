@@ -1,37 +1,45 @@
-// Import Express.js
-const express = require('express');
+'use strict';
+const http = require('node:http');
+const crypto = require('node:crypto');
 
-// Create an Express app
-const app = express();
-
-// Middleware to parse JSON bodies
-app.use(express.json());
-
-// Set port and verify_token
-const port = process.env.PORT || 3000;
-const verifyToken = process.env.VERIFY_TOKEN;
-
-// Route for GET requests
-app.get('/', (req, res) => {
-  const { 'hub.mode': mode, 'hub.challenge': challenge, 'hub.verify_token': token } = req.query;
-
-  if (mode === 'subscribe' && token === verifyToken) {
-    console.log('WEBHOOK VERIFIED');
-    res.status(200).send(challenge);
-  } else {
-    res.status(403).end();
-  }
-});
-
-// Route for POST requests
-app.post('/', (req, res) => {
-  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`\n\nWebhook received ${timestamp}\n`);
-  console.log(JSON.stringify(req.body, null, 2));
-  res.status(200).end();
-});
-
-// Start the server
-app.listen(port, () => {
-  console.log(`\nListening on port ${port}\n`);
-});
+const LIMIT = 1024 * 1024;
+function safeEqual(a, b) {
+  const x = Buffer.from(a || ''), y = Buffer.from(b || '');
+  return x.length > 0 && x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function makeHandler(config, relay = defaultRelay) {
+  return async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname !== '/' && url.pathname !== '/webhook') { res.writeHead(404).end(); return; }
+    if (req.method === 'GET') {
+      if (url.searchParams.get('hub.mode') === 'subscribe' && safeEqual(url.searchParams.get('hub.verify_token'), config.verifyToken) && url.searchParams.get('hub.challenge')) {
+        res.writeHead(200, {'Content-Type':'text/plain'}).end(url.searchParams.get('hub.challenge'));
+      } else res.writeHead(403).end();
+      return;
+    }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    if (!config.appSecret || !config.endpoint || !config.token) { res.writeHead(503).end(); return; }
+    let chunks = [], size = 0;
+    try {
+      for await (const chunk of req) { size += chunk.length; if (size > LIMIT) { res.writeHead(413).end(); return; } chunks.push(chunk); }
+      const body = Buffer.concat(chunks);
+      const signature = 'sha256=' + crypto.createHmac('sha256', config.appSecret).update(body).digest('hex');
+      if (!safeEqual(req.headers['x-hub-signature-256'], signature)) { res.writeHead(403).end(); return; }
+      const payload = JSON.parse(body.toString('utf8'));
+      if (!payload || payload.object !== 'whatsapp_business_account') { res.writeHead(400).end(); return; }
+      const ok = await relay(config, body);
+      res.writeHead(ok ? 200 : 503).end();
+    } catch { if (!res.headersSent) res.writeHead(503).end(); }
+  };
+}
+async function defaultRelay(config, body) {
+  const endpoint = new URL(config.endpoint);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.hostname !== config.allowedHost || (endpoint.port && endpoint.port !== '443')) return false;
+  const response = await fetch(endpoint, {method:'POST', headers:{'Authorization':`Bearer ${config.token}`,'Content-Type':'application/json'}, body, redirect:'error', signal:AbortSignal.timeout(10000)});
+  return response.ok;
+}
+if (require.main === module) {
+  const config = {verifyToken:process.env.VERIFY_TOKEN,appSecret:process.env.META_APP_SECRET,endpoint:process.env.N8N_WEBHOOK_URL,token:process.env.N8N_BEARER_TOKEN,allowedHost:process.env.N8N_ALLOWED_HOST};
+  http.createServer(makeHandler(config)).listen(Number(process.env.PORT || 3000), '0.0.0.0');
+}
+module.exports = {makeHandler};

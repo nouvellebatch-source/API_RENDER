@@ -7,7 +7,7 @@ function safeEqual(a, b) {
   const x = Buffer.from(a || ''), y = Buffer.from(b || '');
   return x.length > 0 && x.length === y.length && crypto.timingSafeEqual(x, y);
 }
-function makeHandler(config, relay = defaultRelay) {
+function makeHandler(config, relay = defaultRelay, crmRelay = defaultCrmRelay) {
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/healthz' && req.method === 'GET') {
@@ -33,11 +33,23 @@ function makeHandler(config, relay = defaultRelay) {
       if (!safeEqual(req.headers['x-hub-signature-256'], signature)) { console.log('webhook_signature_rejected'); res.writeHead(403).end(); return; }
       const payload = JSON.parse(body.toString('utf8'));
       if (!payload || payload.object !== 'whatsapp_business_account') { console.log('webhook_object_rejected'); res.writeHead(400).end(); return; }
+      if (config.crmEndpoint || config.crmAllowedHost) {
+        if (!config.crmEndpoint || !config.crmAllowedHost) { console.log('crm_config_incomplete'); res.writeHead(503).end(); return; }
+        if (!await crmRelay(config, body, signature)) { console.log('crm_relay_rejected'); res.writeHead(503).end(); return; }
+        console.log('crm_relay_accepted');
+      }
       const ok = await relay(config, body);
       console.log(ok ? 'n8n_relay_accepted' : 'n8n_relay_rejected');
       res.writeHead(ok ? 200 : 503).end();
     } catch { console.log('webhook_processing_or_relay_error'); if (!res.headersSent) res.writeHead(503).end(); }
   };
+}
+async function defaultCrmRelay(config, body, signature) {
+  const endpoint = new URL(config.crmEndpoint);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.hostname !== config.crmAllowedHost || (endpoint.port && endpoint.port !== '443') || endpoint.pathname !== '/api/webhooks/meta') { console.log('crm_endpoint_invalid'); return false; }
+  const response = await fetch(endpoint, {method:'POST', headers:{'x-hub-signature-256':signature,'Content-Type':'application/json'}, body, redirect:'error', signal:AbortSignal.timeout(10000)});
+  console.log('crm_http_status', response.status);
+  return response.ok;
 }
 async function defaultRelay(config, body) {
   const endpoint = new URL(config.endpoint);
@@ -47,7 +59,7 @@ async function defaultRelay(config, body) {
   return response.ok;
 }
 if (require.main === module) {
-  const config = {verifyToken:process.env.VERIFY_TOKEN,appSecret:process.env.META_APP_SECRET,endpoint:process.env.N8N_WEBHOOK_URL,token:process.env.N8N_BEARER_TOKEN,allowedHost:process.env.N8N_ALLOWED_HOST};
+  const config = {verifyToken:process.env.VERIFY_TOKEN,appSecret:process.env.META_APP_SECRET,endpoint:process.env.N8N_WEBHOOK_URL,token:process.env.N8N_BEARER_TOKEN,allowedHost:process.env.N8N_ALLOWED_HOST,crmEndpoint:process.env.CRM_WEBHOOK_URL,crmAllowedHost:process.env.CRM_ALLOWED_HOST};
   http.createServer(makeHandler(config)).listen(Number(process.env.PORT || 3000), '0.0.0.0', () => console.log('callback_server_started'));
 }
 module.exports = {makeHandler};

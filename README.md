@@ -4,3 +4,5 @@ Prototipo local no desplegado: GET `/` o `/webhook` verifica el desafío; POST v
 
 Antes de activarlo: acordar contrato y endpoint de recepción n8n separado del endpoint de envío, restringir acceso y retención, comprobar asociación WABA/empresa y persistencia durable e idempotente. Un 2xx de n8n solo confirma su respuesta HTTP, no garantiza persistencia ni envío; un fallo de red puede producir duplicados con reintentos de Meta. Este prototipo no implementa cola durable, aislamiento por empresa, interfaz, token de acceso Meta ni envío de WhatsApp. No usar con datos reales hasta resolverlos.
 This Line is created to demostrate the git-hub command.
+
+Esto me gusta Mucho lo puedes entender.

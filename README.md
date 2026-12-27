@@ -6,4 +6,9 @@ Antes de activarlo: acordar contrato y endpoint de recepción n8n separado del e
 This Line is created to demostrate the git-hub command.
 
 Esto me gusta Mucho lo puedes entender.
+<<<<<<< HEAD
 Si estuvieras aqui yo seria tan feliz, esto es lo mejor que tenemos en este preciso momento.
+=======
+Entiendo yo tambien.
+>>>>>>> da7f9b8bc31300ad9a746c4b367c6c1ed764929f
+Hola como estas
